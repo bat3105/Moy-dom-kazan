@@ -1,3 +1,96 @@
+import asyncio, io, logging, os
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from aiogram import Bot, Dispatcher, F
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (
+    Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
+    ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove, InputMediaPhoto
+)
+from dotenv import load_dotenv
+from db import init_db, add_listing, get_listing, list_listings, update_status, add_lead, get_stats, due_scheduled, mark_schedule_sent, add_schedule
+from ai_helper import generate_listing_from_media, rewrite_external_ad, generate_channel_content
+
+load_dotenv()
+TOKEN = os.getenv("BOT_TOKEN", "").strip()
+CHANNEL_ID = os.getenv("CHANNEL_ID", "").strip()
+ADMIN_IDS = {int(x.strip()) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
+TIMEZONE = os.getenv("TIMEZONE", "Europe/Moscow")
+MAX_PHOTOS = 10
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("moy-dom-kazan")
+
+class ListingForm(StatesGroup):
+    title, price, address, details, photos, schedule = State(), State(), State(), State(), State(), State()
+
+class AiForm(StatesGroup):
+    collect = State()
+
+class RewriteForm(StatesGroup):
+    waiting = State()
+
+PENDING_POSTS: dict[int, str] = {}
+
+def is_admin(uid: int) -> bool:
+    return uid in ADMIN_IDS
+def main_menu():
+    return ReplyKeyboardMarkup(keyboard=[
+        [KeyboardButton(text="✨ ИИ-объявление"), KeyboardButton(text="➕ Вручную")],
+        [KeyboardButton(text="📰 Контент-пост"), KeyboardButton(text="🔄 Переписать чужое")],
+        [KeyboardButton(text="📌 Пост-меню канала"), KeyboardButton(text="🏠 Объекты")],
+        [KeyboardButton(text="📊 Статистика"), KeyboardButton(text="👥 Заявка клиента")]
+    ], resize_keyboard=True)
+
+def ai_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🪄 Сгенерировать объявление", callback_data="ai_run")],
+        [InlineKeyboardButton(text="❌ Отменить", callback_data="cancel")]
+    ])
+
+def photo_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Готово с фотографиями", callback_data="photos_done")],
+        [InlineKeyboardButton(text="Отменить", callback_data="cancel")]
+    ])
+
+def confirm_menu(lid: int):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Опубликовать сейчас", callback_data=f"pub:{lid}")],
+        [InlineKeyboardButton(text="🕒 Запланировать", callback_data=f"sched:{lid}")],
+        [InlineKeyboardButton(text="💾 В черновик", callback_data=f"draft:{lid}")],
+        [InlineKeyboardButton(text="❌ Отменить", callback_data="cancel")]
+    ])
+
+def content_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🌤 Погода в Казани + Гороскоп", callback_data="gen:weather_horoscope")],
+        [InlineKeyboardButton(text="💡 Полезный совет по жилью", callback_data="gen:realty_tip")],
+        [InlineKeyboardButton(text="😄 Пристойный юмор об аренде", callback_data="gen:humor")],
+        [InlineKeyboardButton(text="❌ Отменить", callback_data="cancel")]
+    ])
+
+def post_pub_menu(pin=False):
+    kb = [[InlineKeyboardButton(text="✅ Опубликовать в канал", callback_data="pub_post")]]
+    if pin:
+        kb.append([InlineKeyboardButton(text="📌 Опубликовать и закрепить", callback_data="pin_post")])
+    kb.append([InlineKeyboardButton(text="❌ Отменить", callback_data="cancel")])
+    return InlineKeyboardMarkup(inline_keyboard=kb)
+
+def listing_caption(row):
+    text = (
+        f"🏡 <b>{row['title']}</b>\n\n"
+        f"📍 {row['address']}\n"
+        f"💰 <b>{row['price']}</b>\n\n"
+        f"{row['details']}\n\n"
+        f"🔑 <b>МОЙ ДОМ КАЗАНЬ</b>\n"
+        f"📩 По вопросам аренды и просмотра — пишите администратору."
+    )
+    return text[:1017] + "..." if len(text) > 1020 else text
 async def dl_file(bot: Bot, fid: str) -> bytes:
     buf = io.BytesIO()
     info = await bot.get_file(fid)
