@@ -150,7 +150,7 @@ async def scheduler(bot: Bot):
         try:
             now = datetime.now(ZoneInfo(TIMEZONE)).isoformat(timespec="minutes")
             for row in due_scheduled(now):
-try:
+        try:
                     await send_listing(bot, row)
                     mark_schedule_sent(row["id"])
                     update_status(row["id"], "published")
@@ -159,6 +159,7 @@ try:
         except Exception:
             log.exception("Scheduler loop error")
         await asyncio.sleep(30)
+
 async def main():
     init_db()
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
@@ -245,7 +246,7 @@ async def main():
         except Exception as e:
             log.exception("AI error")
             await wait.edit_text(f"❌ Ошибка Gemini: {e}")
-@dp.message(F.text == "📰 Контент-пост")
+        @dp.message(F.text == "📰 Контент-пост")
     async def content_cmd(m: Message):
         if is_admin(m.from_user.id):
             await m.answer("Выберите рубрику для канала:", reply_markup=content_menu())
@@ -306,70 +307,7 @@ async def main():
         except Exception as e:
             await state.clear()
             await wait.edit_text(f"❌ Ошибка: {e}", reply_markup=main_menu())
-
-@dp.message(F.text == "📰 Контент-пост")
-    async def content_cmd(m: Message):
-        if is_admin(m.from_user.id):
-            await m.answer("Выберите рубрику для канала:", reply_markup=content_menu())
-
-    @dp.message(F.text == "📌 Пост-меню канала")
-    async def pin_menu_cmd(m: Message):
-        if not is_admin(m.from_user.id): return
-        wait = await m.answer("⏳ Готовлю закреплённую визитку канала...")
-        try:
-            txt = await generate_channel_content("pinned_menu")
-            PENDING_POSTS[m.from_user.id] = txt
-            await wait.delete()
-            await m.answer(f"👀 <b>Предпросмотр:</b>\n\n{txt}", reply_markup=post_pub_menu(pin=True))
-        except Exception as e:
-            await wait.edit_text(f"❌ Ошибка: {e}")
-
-    @dp.callback_query(F.data.startswith("gen:"))
-    async def gen_content(c: CallbackQuery):
-        if not is_admin(c.from_user.id): return
-        await c.answer("Пишу пост...")
-        wait = await c.message.answer("⏳ Готовлю публикацию...")
-        try:
-            txt = await generate_channel_content(c.data.split(":")[1])
-            PENDING_POSTS[c.from_user.id] = txt
-            await wait.delete()
-            await c.message.answer(f"👀 <b>Предпросмотр:</b>\n\n{txt}", reply_markup=post_pub_menu(pin=False))
-        except Exception as e:
-            await wait.edit_text(f"❌ Ошибка: {e}")
-
-    @dp.callback_query(F.data.in_({"pub_post", "pin_post"}))
-    async def pub_post(c: CallbackQuery):
-        txt = PENDING_POSTS.get(c.from_user.id)
-        if not txt: return await c.answer("Текст устарел", show_alert=True)
-        try:
-            sent = await bot.send_message(CHANNEL_ID, txt, parse_mode=ParseMode.HTML)
-            if c.data == "pin_post":
-                await bot.pin_chat_message(CHANNEL_ID, sent.message_id, disable_notification=True)
-            await c.message.answer("✅ Опубликовано в канале!", reply_markup=main_menu())
-            await c.answer()
-        except Exception:
-            await c.answer("Ошибка публикации в канал", show_alert=True)
-
-    @dp.message(F.text == "🔁 Переписать чужое")
-    async def rew_start(m: Message, state: FSMContext):
-        if not is_admin(m.from_user.id): return
-        await state.set_state(RewriteForm.waiting)
-        await m.answer("📋 Пришлите текст чужого объявления — я оформлю его в ваш стиль:", reply_markup=ReplyKeyboardRemove())
-
-    @dp.message(RewriteForm.waiting, F.text)
-    async def rew_run(m: Message, state: FSMContext):
-        wait = await m.answer("⏳ Перерабатываю текст...")
-        try:
-            txt = await rewrite_external_ad(m.text)
-            PENDING_POSTS[m.from_user.id] = txt
-            await state.clear()
-            await wait.delete()
-            await m.answer(f"✨ <b>Готово ({len(txt)} симв.):</b>\n\n{txt}", reply_markup=post_pub_menu(pin=False))
-        except Exception as e:
-            await state.clear()
-            await wait.edit_text(f"❌ Ошибка: {e}", reply_markup=main_menu())
-
-@dp.message(F.text == "➕ Вручную")
+        @dp.message(F.text == "➕ Вручную")
     async def man_start(m: Message, state: FSMContext):
         if not is_admin(m.from_user.id): return
         await state.clear()
@@ -456,7 +394,7 @@ async def main():
             await m.answer(f"🕒 Запланировано на {dt.strftime('%d.%m.%Y %H:%M')}.", reply_markup=main_menu())
         except ValueError:
             await m.answer("Формат: 31.12.2026 12:00")
-@dp.message(F.text == "🏠 Объекты")
+        @dp.message(F.text == "🏠 Объекты")
     async def objs(m: Message):
         rows = list_listings(10)
         txt = "\n".join([f"№{r['id']} · {r['title']} · {r['status']}" for r in rows]) or "Пока пусто."
@@ -481,8 +419,7 @@ async def main():
         if len(parts) == 3 and all(parts):
             add_lead(parts[0], parts[1], parts[2])
             await m.answer("✅ Заявка сохранена.", reply_markup=main_menu())
-
-async def _send_extracted_leads(target_msg: Message, raw_text: str):
+        async def _send_extracted_leads(target_msg: Message, raw_text: str):
         wait = await target_msg.answer("🔍 <b>ИИ сканирует переписку (ищу собственников и клиентов, отсеиваю риелторов)...</b>")
         try:
             items = await extract_leads_from_dump(raw_text)
@@ -554,7 +491,7 @@ async def _send_extracted_leads(target_msg: Message, raw_text: str):
             await m.answer(f"🗑 Группа <b>{ref}</b> удалена из слежки.")
         else:
             await m.answer("Не найдена. Пример: <code>/delchat @kazan_arenda</code>")
-@dp.callback_query(F.data.startswith("fsave:"))
+        @dp.callback_query(F.data.startswith("fsave:"))
     async def found_save(c: CallbackQuery):
         it = FOUND_LEADS.get(c.data.split(":")[1])
         if not it: return await c.answer("Карточка устарела", show_alert=True)
