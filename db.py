@@ -81,57 +81,27 @@ def mark_schedule_sent(listing_id):
 
 def due_scheduled(now_iso):
     with connect() as con:
-        rows = con.execute(
-            """
-            SELECT l.* FROM listings l
-            JOIN schedules s ON s.listing_id=l.id
-            WHERE s.sent=0 AND s.publish_at<=?
-            """,
-            (now_iso,),
-        ).fetchall()
-        return [dict(r) for r in rows]
+        rows = con.execute("SELECT l.* FROM listings l JOIN schedules s ON s.listing_id=l.id WHERE s.sent=0 AND s.publish_at<=?", (now_iso,)).fetchall()
+        return [dict(r) for r in rows]
 
+def add_watch_chat(chat_ref):
+    clean = chat_ref.strip()
+    if not clean: return False
+    with connect() as con:
+        return con.execute("INSERT OR IGNORE INTO watch_chats(chat_ref) VALUES(?)", (clean,)).rowcount > 0
 
-def mark_schedule_sent(listing_id):
-    with connect() as con:
-        con.execute("UPDATE schedules SET sent=1 WHERE listing_id=?", (listing_id,))
+def remove_watch_chat(chat_ref):
+    with connect() as con:
+        return con.execute("DELETE FROM watch_chats WHERE chat_ref=?", (chat_ref.strip(),)).rowcount > 0
 
+def list_watch_chats():
+    with connect() as con:
+        return [r["chat_ref"] for r in con.execute("SELECT chat_ref FROM watch_chats ORDER BY id ASC").fetchall()]
 
-def add_watch_chat(chat_ref: str) -> bool:
-    clean = chat_ref.strip()
-    if not clean:
-        return False
-    with connect() as con:
-        cur = con.execute(
-            "INSERT OR IGNORE INTO watch_chats(chat_ref) VALUES(?)", (clean,)
-        )
-        return cur.rowcount > 0
-
-
-def remove_watch_chat(chat_ref: str) -> bool:
-    clean = chat_ref.strip()
-    with connect() as con:
-        cur = con.execute("DELETE FROM watch_chats WHERE chat_ref=?", (clean,))
-        return cur.rowcount > 0
-
-
-def list_watch_chats() -> list[str]:
-    with connect() as con:
-        rows = con.execute("SELECT chat_ref FROM watch_chats ORDER BY id ASC").fetchall()
-        return [r["chat_ref"] for r in rows]
-
-
-def is_duplicate_msg(text: str) -> bool:
-    normalized = " ".join(text.lower().split())[:400]
-    h = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-    with connect() as con:
-        exists = con.execute(
-            "SELECT 1 FROM seen_msgs WHERE msg_hash=?", (h,)
-        ).fetchone()
-        if exists:
-            return True
-        con.execute("INSERT INTO seen_msgs(msg_hash) VALUES(?)", (h,))
-        con.execute(
-            "DELETE FROM seen_msgs WHERE rowid NOT IN (SELECT rowid FROM seen_msgs ORDER BY rowid DESC LIMIT 3000)"
-        )
-        return False
+def is_duplicate_msg(text):
+    h = hashlib.sha256(" ".join(text.lower().split())[:400].encode("utf-8")).hexdigest()
+    with connect() as con:
+        if con.execute("SELECT 1 FROM seen_msgs WHERE msg_hash=?", (h,)).fetchone(): return True
+        con.execute("INSERT INTO seen_msgs(msg_hash) VALUES(?)", (h,))
+        con.execute("DELETE FROM seen_msgs WHERE rowid NOT IN (SELECT rowid FROM seen_msgs ORDER BY rowid DESC LIMIT 3000)")
+        return False
