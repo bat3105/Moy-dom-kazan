@@ -80,7 +80,7 @@ def mark_schedule_sent(listing_id):
 
 
 def due_scheduled(now_iso):
-    with connect() as con:
+    with connect() as con:
         rows = con.execute(
             """
             SELECT l.* FROM listings l
