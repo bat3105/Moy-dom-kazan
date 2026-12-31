@@ -246,7 +246,7 @@ async def main():
         except Exception as e:
             log.exception("AI error")
             await wait.edit_text(f"❌ Ошибка Gemini: {e}")
-        @dp.message(F.text == "📰 Контент-пост")
+    @dp.message(F.text == "📰 Контент-пост")
     async def content_cmd(m: Message):
         if is_admin(m.from_user.id):
             await m.answer("Выберите рубрику для канала:", reply_markup=content_menu())
@@ -307,7 +307,7 @@ async def main():
         except Exception as e:
             await state.clear()
             await wait.edit_text(f"❌ Ошибка: {e}", reply_markup=main_menu())
-        @dp.message(F.text == "➕ Вручную")
+    @dp.message(F.text == "➕ Вручную")
     async def man_start(m: Message, state: FSMContext):
         if not is_admin(m.from_user.id): return
         await state.clear()
@@ -394,7 +394,7 @@ async def main():
             await m.answer(f"🕒 Запланировано на {dt.strftime('%d.%m.%Y %H:%M')}.", reply_markup=main_menu())
         except ValueError:
             await m.answer("Формат: 31.12.2026 12:00")
-        @dp.message(F.text == "🏠 Объекты")
+    @dp.message(F.text == "🏠 Объекты")
     async def objs(m: Message):
         rows = list_listings(10)
         txt = "\n".join([f"№{r['id']} · {r['title']} · {r['status']}" for r in rows]) or "Пока пусто."
@@ -419,7 +419,7 @@ async def main():
         if len(parts) == 3 and all(parts):
             add_lead(parts[0], parts[1], parts[2])
             await m.answer("✅ Заявка сохранена.", reply_markup=main_menu())
-        async def _send_extracted_leads(target_msg: Message, raw_text: str):
+    async def _send_extracted_leads(target_msg: Message, raw_text: str):
         wait = await target_msg.answer("🔍 <b>ИИ сканирует переписку (ищу собственников и клиентов, отсеиваю риелторов)...</b>")
         try:
             items = await extract_leads_from_dump(raw_text)
@@ -491,7 +491,7 @@ async def main():
             await m.answer(f"🗑 Группа <b>{ref}</b> удалена из слежки.")
         else:
             await m.answer("Не найдена. Пример: <code>/delchat @kazan_arenda</code>")
-        @dp.callback_query(F.data.startswith("fsave:"))
+    @dp.callback_query(F.data.startswith("fsave:"))
     async def found_save(c: CallbackQuery):
         it = FOUND_LEADS.get(c.data.split(":")[1])
         if not it: return await c.answer("Карточка устарела", show_alert=True)
