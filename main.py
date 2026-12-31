@@ -554,5 +554,4 @@ async def main():
     asyncio.create_task(start_tg_monitor(bot, ADMIN_IDS, FOUND_LEADS, lead_action_menu))
     await dp.start_polling(bot)
 
-if name == "main":
-    asyncio.run(main())
+asyncio.run(main())
