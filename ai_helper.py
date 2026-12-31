@@ -84,7 +84,7 @@ async def rewrite_external_ad(raw_text: str) -> str:
 
 async def generate_channel_content(topic_type: str) -> str:
 
-prompts = {
+    prompts = {
         "weather_horoscope": (
             "Напиши утренний или дневной пост для Telegram-канала «МОЙ ДОМ КАЗАНЬ»: "
             "короткий атмосферный прогноз/настрой для жителей Казани + лёгкий добрый жилищный гороскоп по стихиям "
