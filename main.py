@@ -150,7 +150,7 @@ async def scheduler(bot: Bot):
         try:
             now = datetime.now(ZoneInfo(TIMEZONE)).isoformat(timespec="minutes")
             for row in due_scheduled(now):
-        try:
+                try:
                     await send_listing(bot, row)
                     mark_schedule_sent(row["id"])
                     update_status(row["id"], "published")
