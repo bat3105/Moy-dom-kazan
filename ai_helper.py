@@ -18,14 +18,7 @@ SYSTEM_STYLE = (
 
 def _extract_json(raw: str) -> dict:
     txt = (raw or "").strip()
-    if txt.startswith("
-        lines = txt.splitlines()
-        if lines[0].startswith("
-"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "`":
-            lines = lines[:-1]
-        txt = "\n".join(lines).strip()
+    
     start = txt.find("{")
     end = txt.rfind("}")
     if start != -1 and end != -1:
