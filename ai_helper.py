@@ -1,9 +1,11 @@
 import json
+import logging
 import os
 from google import genai
 from google.genai import types
+from google.genai.errors import APIError
 
-client = genai.Client()
+log = logging.getLogger("moy-dom-kazan")
 MODEL_ID = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 SYSTEM_STYLE = (
@@ -15,16 +17,54 @@ SYSTEM_STYLE = (
     "#НовоСавиновский, #Вахитовский, #Советский, #Приволжский, #Московский, #Кировский, #Авиастроительный."
 )
 
+class FriendlyAIError(Exception):
+    """Понятная ошибка для администратора без сырых логов."""
+
+def _get_client() -> genai.Client:
+    raw_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+    api_key = raw_key.strip().strip('"').strip("'")
+    if not api_key:
+        raise FriendlyAIError("Не задан GEMINI_API_KEY в переменных окружения Bothost.")
+    return genai.Client(api_key=api_key)
+
+async def _generate(contents, config: types.GenerateContentConfig) -> str:
+    try:
+        client = _get_client()
+        resp = await client.aio.models.generate_content(
+            model=MODEL_ID,
+            contents=contents,
+            config=config,
+        )
+        return (resp.text or "").strip()
+    except FriendlyAIError:
+        raise
+    except APIError as e:
+        log.exception("Gemini APIError")
+        msg = str(e)
+        if "401" in msg or "API_KEY_INVALID" in msg or "UNAUTHENTICATED" in msg:
+            raise FriendlyAIError(
+                "Неверный API-ключ Gemini (ошибка 401). Проверьте GEMINI_API_KEY в настройках Bothost "
+                "(используйте ключ формата AIza... без пробелов и кавычек)."
+            ) from e
+        if "400" in msg and "location" in msg.lower():
+            raise FriendlyAIError(
+                "Сервер Bothost находится в регионе, где Google блокирует прямой доступ к Gemini. "
+                "Нужно настроить прокси или сменить локацию сервера."
+            ) from e
+        if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+            raise FriendlyAIError("Превышен лимит запросов к Gemini API. Подождите 1 минуту и повторите.") from e
+        raise FriendlyAIError(f"Ошибка сервиса Gemini (код {e.code}). Попробуйте позже.") from e
+    except Exception as e:
+        log.exception("Unexpected AI error")
+        raise FriendlyAIError("Не удалось связаться с нейросетью. Проверьте подключение и повторите.") from e
 
 def _extract_json(raw: str) -> dict:
     txt = (raw or "").strip()
-    
     start = txt.find("{")
     end = txt.rfind("}")
     if start != -1 and end != -1:
         txt = txt[start : end + 1]
     return json.loads(txt)
-
 
 async def generate_listing_from_media(
     photos_bytes: list[bytes], notes: str, audio_bytes: bytes | None
@@ -45,8 +85,7 @@ async def generate_listing_from_media(
     if audio_bytes:
         parts.append(types.Part.from_bytes(data=audio_bytes, mime_type="audio/ogg"))
 
-    resp = await client.aio.models.generate_content(
-        model=MODEL_ID,
+    raw = await _generate(
         contents=parts,
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_STYLE,
@@ -54,14 +93,13 @@ async def generate_listing_from_media(
             response_mime_type="application/json",
         ),
     )
-    data = _extract_json(resp.text or "{}")
+    data = _extract_json(raw or "{}")
     return {
         "title": str(data.get("title", "Квартира в аренду в Казани")).strip(),
         "price": str(data.get("price", "Цена по запросу")).strip(),
         "address": str(data.get("address", "г. Казань")).strip(),
         "details": str(data.get("details", "")).strip(),
     }
-
 
 async def rewrite_external_ad(raw_text: str) -> str:
     prompt = (
@@ -71,19 +109,15 @@ async def rewrite_external_ad(raw_text: str) -> str:
         "Ограничение: до 950 символов, только HTML <b> и <i>.\n\n"
         f"Исходный текст:\n{raw_text}"
     )
-    resp = await client.aio.models.generate_content(
-        model=MODEL_ID,
+    return await _generate(
         contents=prompt,
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_STYLE,
             temperature=0.65,
         ),
     )
-    return (resp.text or "").strip()
-
 
 async def generate_channel_content(topic_type: str) -> str:
-
     prompts = {
         "weather_horoscope": (
             "Напиши утренний или дневной пост для Telegram-канала «МОЙ ДОМ КАЗАНЬ»: "
@@ -107,16 +141,13 @@ async def generate_channel_content(topic_type: str) -> str:
         ),
     }
     prompt = prompts.get(topic_type, prompts["realty_tip"])
-    resp = await client.aio.models.generate_content(
-        model=MODEL_ID,
+    return await _generate(
         contents=prompt,
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_STYLE,
             temperature=0.75,
         ),
     )
-    return (resp.text or "").strip()
-
 
 async def classify_chat_message(text: str, chat_title: str = "") -> dict | None:
     if not text or len(text.strip()) < 20:
@@ -133,15 +164,14 @@ async def classify_chat_message(text: str, chat_title: str = "") -> dict | None:
         '"summary": "Краткая суть на 1-2 строки (что сдают/ищут, район Казани, цена/бюджет)", '
         '"contact": "Указанный телефон или @username из текста, если есть, иначе пустая строка"}'
     )
-    resp = await client.aio.models.generate_content(
-        model=MODEL_ID,
+    raw = await _generate(
         contents=prompt,
         config=types.GenerateContentConfig(
             temperature=0.1,
             response_mime_type="application/json",
         ),
     )
-    data = _extract_json(resp.text or "{}")
+    data = _extract_json(raw or "{}")
     role = data.get("role", "ignore")
     if role not in ("owner", "tenant"):
         return None
@@ -150,7 +180,6 @@ async def classify_chat_message(text: str, chat_title: str = "") -> dict | None:
         "summary": str(data.get("summary", "")).strip(),
         "contact": str(data.get("contact", "")).strip(),
     }
-
 
 async def extract_leads_from_dump(raw_dump: str) -> list[dict]:
     prompt = (
@@ -162,20 +191,17 @@ async def extract_leads_from_dump(raw_dump: str) -> list[dict]:
         '"contact": "Телефон или контакт из текста", "summary": "Суть предложения или запроса (район, комнаты, цена)", '
         '"raw": "Исходный текст этого объявления"}]}\n\n'
         f"Переписка:\n{raw_dump[:15000]}"
-
-)
-    resp = await client.aio.models.generate_content(
-        model=MODEL_ID,
+    )
+    raw = await _generate(
         contents=prompt,
         config=types.GenerateContentConfig(
             temperature=0.15,
             response_mime_type="application/json",
         ),
     )
-    data = _extract_json(resp.text or "{}")
+    data = _extract_json(raw or "{}")
     items = data.get("items", [])
     return items if isinstance(items, list) else []
-
 
 async def understand_admin_command(
     text: str | None = None, audio_bytes: bytes | None = None
@@ -201,8 +227,7 @@ async def understand_admin_command(
     if audio_bytes:
         parts.append(types.Part.from_bytes(data=audio_bytes, mime_type="audio/ogg"))
 
-    resp = await client.aio.models.generate_content(
-        model=MODEL_ID,
+    raw = await _generate(
         contents=parts,
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_STYLE,
@@ -210,4 +235,4 @@ async def understand_admin_command(
             response_mime_type="application/json",
         ),
     )
-    return _extract_json(resp.text or '{"action": "reply", "reply_text": "Не совсем понял, повторите пожалуйста."}')
+    return _extract_json(raw or '{"action": "reply", "reply_text": "Не совсем понял, повторите пожалуйста."}')

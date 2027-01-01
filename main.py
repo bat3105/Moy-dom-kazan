@@ -1,4 +1,4 @@
-import asyncio, io, logging, os
+import asyncio, html, io, logging, os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from aiogram import Bot, Dispatcher, F
@@ -8,22 +8,33 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
-    Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
-    ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove, InputMediaPhoto,
+    Message, CallbackQuery,
+    InlineKeyboardMarkup, InlineKeyboardButton,
+    ReplyKeyboardMarkup, KeyboardButton,
+    ReplyKeyboardRemove, InputMediaPhoto,
 )
 from dotenv import load_dotenv
+
+load_dotenv()
+
 from db import (
-    init_db, add_listing, get_listing, list_listings, update_status,
-    add_lead, get_stats, due_scheduled, mark_schedule_sent, add_schedule,
-    add_watch_chat, remove_watch_chat, list_watch_chats,
+    init_db, add_listing, get_listing,
+    list_listings, update_status,
+    add_lead, get_stats, due_scheduled,
+    mark_schedule_sent, add_schedule,
+    add_watch_chat, remove_watch_chat,
+    list_watch_chats,
 )
 from ai_helper import (
-    generate_listing_from_media, rewrite_external_ad, generate_channel_content,
-    extract_leads_from_dump, understand_admin_command,
+    FriendlyAIError,
+    generate_listing_from_media,
+    rewrite_external_ad,
+    generate_channel_content,
+    extract_leads_from_dump,
+    understand_admin_command,
 )
 from tg_monitor import start_tg_monitor
 
-load_dotenv()
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 CHANNEL_ID = os.getenv("CHANNEL_ID", "").strip()
 ADMIN_IDS = {int(x.strip()) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
@@ -32,6 +43,12 @@ MAX_PHOTOS = 10
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("moy-dom-kazan")
+
+MENU_BUTTONS = {
+    "✨ ИИ-объявление", "➕ Вручную", "📰 Контент-пост",
+    "🔁 Переписать чужое", "🔍 Лиды из чатов", "📌 Пост-меню канала",
+    "🏠 Объекты", "📊 Статистика", "👥 Заявка клиента",
+}
 
 class ListingForm(StatesGroup):
     title, price, address, details, photos, schedule = (
@@ -67,6 +84,7 @@ def main_menu():
         ],
         resize_keyboard=True,
     )
+
 def ai_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🪄 Сгенерировать объявление", callback_data="ai_run")],
@@ -89,7 +107,7 @@ def confirm_menu(lid: int):
 
 def content_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🌤 Погода в Казани + Гороскоп", callback_data="gen:weather_horoscope")],
+        [InlineKeyboardButton(text="⛅ Погода в Казани + Гороскоп", callback_data="gen:weather_horoscope")],
         [InlineKeyboardButton(text="💡 Полезный совет по жилью", callback_data="gen:realty_tip")],
         [InlineKeyboardButton(text="😄 Пристойный юмор об аренде", callback_data="gen:humor")],
         [InlineKeyboardButton(text="❌ Отменить", callback_data="cancel")],
@@ -187,7 +205,8 @@ async def main():
 
     @dp.message(F.text == "✨ ИИ-объявление")
     async def ai_start(m: Message, state: FSMContext):
-        if not is_admin(m.from_user.id): return
+        if not is_admin(m.from_user.id):
+            return
         await state.clear()
         await state.set_state(AiForm.collect)
         await state.update_data(photos=[], notes=[], voice_id=None)
@@ -209,14 +228,17 @@ async def main():
             notes.append(m.caption.strip())
         await state.update_data(photos=photos, notes=notes)
         if len(photos) == 1 or m.caption:
-            await m.answer(f"✅ Фото получены ({len(photos)} шт.). Добавьте ещё или нажмите кнопку:", reply_markup=ai_menu())
+            await m.answer(
+                f"✅ Фото получены ({len(photos)} шт.). Добавьте ещё или нажмите кнопку:",
+                reply_markup=ai_menu()
+            )
 
     @dp.message(AiForm.collect, F.voice)
     async def ai_voice(m: Message, state: FSMContext):
         await state.update_data(voice_id=m.voice.file_id)
         await m.answer("🎙 Голосовое принято! Нажмите кнопку для генерации:", reply_markup=ai_menu())
 
-    @dp.message(AiForm.collect, F.text)
+    @dp.message(AiForm.collect, F.text, ~F.text.in_(MENU_BUTTONS))
     async def ai_text(m: Message, state: FSMContext):
         data = await state.get_data()
         notes = data.get("notes", [])
@@ -226,7 +248,8 @@ async def main():
 
     @dp.callback_query(F.data == "ai_run")
     async def ai_run(c: CallbackQuery, state: FSMContext):
-        if not is_admin(c.from_user.id): return
+        if not is_admin(c.from_user.id):
+            return
         data = await state.get_data()
         photos, notes, vid = data.get("photos", []), "\n".join(data.get("notes", [])), data.get("voice_id")
         if not photos and not notes and not vid:
@@ -237,35 +260,52 @@ async def main():
             p_bytes = [await dl_file(bot, fid) for fid in photos[:6]]
             a_bytes = await dl_file(bot, vid) if vid else None
             res = await generate_listing_from_media(p_bytes, notes, a_bytes)
-            lid = add_listing(res["title"], res["price"], res["address"], res["details"], "|".join(photos), c.from_user.id, "pending")
+            lid = add_listing(
+                res["title"], res["price"], res["address"], res["details"],
+                "|".join(photos), c.from_user.id, "pending"
+            )
             row = get_listing(lid)
             await state.clear()
             await wait.delete()
             cap = listing_caption(row)
-            await c.message.answer(f"👀 <b>Предпросмотр ({len(cap)}/1024 симв.)</b>\n\n{cap}\n\n📷 Фото: {len(photos)} шт.", reply_markup=confirm_menu(lid))
-        except Exception as e:
+            await c.message.answer(
+                f"👀 <b>Предпросмотр ({len(cap)}/1024 симв.)</b>\n\n{cap}\n\n📷 Фото: {len(photos)} шт.",
+                reply_markup=confirm_menu(lid)
+            )
+        except FriendlyAIError as e:
+            await wait.edit_text(f"⚠️ {e}")
+        except Exception:
             log.exception("AI error")
-            await wait.edit_text(f"❌ Ошибка Gemini: {e}")
+            await wait.edit_text("⚠️ Произошла внутренняя ошибка при генерации объявления.")
+
     @dp.message(F.text == "📰 Контент-пост")
-    async def content_cmd(m: Message):
-        if is_admin(m.from_user.id):
-            await m.answer("Выберите рубрику для канала:", reply_markup=content_menu())
+    async def content_cmd(m: Message, state: FSMContext):
+        if not is_admin(m.from_user.id):
+            return
+        await state.clear()
+        await m.answer("Выберите рубрику для канала:", reply_markup=content_menu())
 
     @dp.message(F.text == "📌 Пост-меню канала")
-    async def pin_menu_cmd(m: Message):
-        if not is_admin(m.from_user.id): return
+    async def pin_menu_cmd(m: Message, state: FSMContext):
+        if not is_admin(m.from_user.id):
+            return
+        await state.clear()
         wait = await m.answer("⏳ Готовлю закреплённую визитку канала...")
         try:
             txt = await generate_channel_content("pinned_menu")
             PENDING_POSTS[m.from_user.id] = txt
             await wait.delete()
             await m.answer(f"👀 <b>Предпросмотр:</b>\n\n{txt}", reply_markup=post_pub_menu(pin=True))
-        except Exception as e:
-            await wait.edit_text(f"❌ Ошибка: {e}")
+        except FriendlyAIError as e:
+            await wait.edit_text(f"⚠️ {e}")
+        except Exception:
+            log.exception("Pin menu error")
+            await wait.edit_text("⚠️ Не удалось подготовить визитку. Попробуйте позже.")
 
     @dp.callback_query(F.data.startswith("gen:"))
     async def gen_content(c: CallbackQuery):
-        if not is_admin(c.from_user.id): return
+        if not is_admin(c.from_user.id):
+            return
         await c.answer("Пишу пост...")
         wait = await c.message.answer("⏳ Готовлю публикацию...")
         try:
@@ -273,13 +313,17 @@ async def main():
             PENDING_POSTS[c.from_user.id] = txt
             await wait.delete()
             await c.message.answer(f"👀 <b>Предпросмотр:</b>\n\n{txt}", reply_markup=post_pub_menu(pin=False))
-        except Exception as e:
-            await wait.edit_text(f"❌ Ошибка: {e}")
+        except FriendlyAIError as e:
+            await wait.edit_text(f"⚠️ {e}")
+        except Exception:
+            log.exception("Gen content error")
+            await wait.edit_text("⚠️ Не удалось создать публикацию. Попробуйте позже.")
 
     @dp.callback_query(F.data.in_({"pub_post", "pin_post"}))
     async def pub_post(c: CallbackQuery):
         txt = PENDING_POSTS.get(c.from_user.id)
-        if not txt: return await c.answer("Текст устарел", show_alert=True)
+        if not txt:
+            return await c.answer("Текст устарел", show_alert=True)
         try:
             sent = await bot.send_message(CHANNEL_ID, txt, parse_mode=ParseMode.HTML)
             if c.data == "pin_post":
@@ -287,13 +331,19 @@ async def main():
             await c.message.answer("✅ Опубликовано в канале!", reply_markup=main_menu())
             await c.answer()
         except Exception:
-            await c.answer("Ошибка публикации в канал", show_alert=True)
+            log.exception("Channel publish error")
+            await c.answer("Ошибка публикации в канал. Проверьте права бота в канале.", show_alert=True)
 
     @dp.message(F.text == "🔁 Переписать чужое")
     async def rew_start(m: Message, state: FSMContext):
-        if not is_admin(m.from_user.id): return
+        if not is_admin(m.from_user.id):
+            return
+        await state.clear()
         await state.set_state(RewriteForm.waiting)
-        await m.answer("📋 Пришлите текст чужого объявления — я оформлю его в ваш стиль:", reply_markup=ReplyKeyboardRemove())
+        await m.answer(
+            "📋 Пришлите текст чужого объявления — я оформлю его в ваш стиль:",
+            reply_markup=ReplyKeyboardRemove()
+        )
 
     @dp.message(RewriteForm.waiting, F.text)
     async def rew_run(m: Message, state: FSMContext):
@@ -304,37 +354,45 @@ async def main():
             await state.clear()
             await wait.delete()
             await m.answer(f"✨ <b>Готово ({len(txt)} симв.):</b>\n\n{txt}", reply_markup=post_pub_menu(pin=False))
-        except Exception as e:
+        except FriendlyAIError as e:
             await state.clear()
-            await wait.edit_text(f"❌ Ошибка: {e}", reply_markup=main_menu())
+            await wait.delete()
+            await m.answer(f"⚠️ {e}", reply_markup=main_menu())
+        except Exception:
+            log.exception("Rewrite error")
+            await state.clear()
+            await wait.delete()
+            await m.answer("⚠️ Не удалось переработать текст. Попробуйте позже.", reply_markup=main_menu())
+
     @dp.message(F.text == "➕ Вручную")
     async def man_start(m: Message, state: FSMContext):
-        if not is_admin(m.from_user.id): return
+        if not is_admin(m.from_user.id):
+            return
         await state.clear()
         await state.set_state(ListingForm.title)
         await m.answer("Введите заголовок объявления:", reply_markup=ReplyKeyboardRemove())
 
     @dp.message(ListingForm.title)
     async def man_title(m: Message, state: FSMContext):
-        await state.update_data(title=m.text.strip())
+        await state.update_data(title=html.escape(m.text.strip()))
         await state.set_state(ListingForm.price)
         await m.answer("Укажите цену и условия по ЖКУ:")
 
     @dp.message(ListingForm.price)
     async def man_price(m: Message, state: FSMContext):
-        await state.update_data(price=m.text.strip())
+        await state.update_data(price=html.escape(m.text.strip()))
         await state.set_state(ListingForm.address)
         await m.answer("Укажите адрес и ЖК:")
 
     @dp.message(ListingForm.address)
     async def man_addr(m: Message, state: FSMContext):
-        await state.update_data(address=m.text.strip())
+        await state.update_data(address=html.escape(m.text.strip()))
         await state.set_state(ListingForm.details)
         await m.answer("Опишите квартиру и условия:")
 
     @dp.message(ListingForm.details)
     async def man_det(m: Message, state: FSMContext):
-        await state.update_data(details=m.text.strip(), photos=[])
+        await state.update_data(details=html.escape(m.text.strip()), photos=[])
         await state.set_state(ListingForm.photos)
         await m.answer("Отправьте фото (до 10 шт.) и нажмите «Готово с фотографиями»:", reply_markup=photo_menu())
 
@@ -350,7 +408,10 @@ async def main():
     @dp.callback_query(F.data == "photos_done")
     async def man_done(c: CallbackQuery, state: FSMContext):
         data = await state.get_data()
-        lid = add_listing(data["title"], data["price"], data["address"], data["details"], "|".join(data.get("photos", [])), c.from_user.id, "pending")
+        lid = add_listing(
+            data["title"], data["price"], data["address"], data["details"],
+            "|".join(data.get("photos", [])), c.from_user.id, "pending"
+        )
         row = get_listing(lid)
         await state.clear()
         await c.message.answer("👀 <b>Предпросмотр</b>\n\n" + listing_caption(row), reply_markup=confirm_menu(lid))
@@ -360,13 +421,15 @@ async def main():
     async def pub_lid(c: CallbackQuery):
         lid = int(c.data.split(":")[1])
         row = get_listing(lid)
-        if not row: return await c.answer("Не найдено", show_alert=True)
+        if not row:
+            return await c.answer("Не найдено", show_alert=True)
         try:
             await send_listing(bot, row)
             update_status(lid, "published")
             await c.message.answer(f"✅ Объявление №{lid} опубликовано!", reply_markup=main_menu())
             await c.answer()
         except Exception:
+            log.exception("Listing publish error")
             await c.answer("Ошибка публикации", show_alert=True)
 
     @dp.callback_query(F.data.startswith("draft:"))
@@ -394,14 +457,21 @@ async def main():
             await m.answer(f"🕒 Запланировано на {dt.strftime('%d.%m.%Y %H:%M')}.", reply_markup=main_menu())
         except ValueError:
             await m.answer("Формат: 31.12.2026 12:00")
+
     @dp.message(F.text == "🏠 Объекты")
-    async def objs(m: Message):
+    async def objs(m: Message, state: FSMContext):
+        if not is_admin(m.from_user.id):
+            return
+        await state.clear()
         rows = list_listings(10)
-        txt = "\n".join([f"№{r['id']} · {r['title']} · {r['status']}" for r in rows]) or "Пока пусто."
+        txt = "\n".join([f"№{r['id']} · {html.escape(str(r['title']))} · {r['status']}" for r in rows]) or "Пока пусто."
         await m.answer(f"<b>Последние объекты:</b>\n{txt}", reply_markup=main_menu())
 
     @dp.message(F.text == "📊 Статистика")
-    async def stats(m: Message):
+    async def stats(m: Message, state: FSMContext):
+        if not is_admin(m.from_user.id):
+            return
+        await state.clear()
         s = get_stats()
         await m.answer(
             f"📊 Всего: {s['total']} | Опубл.: {s['published']} | "
@@ -410,52 +480,76 @@ async def main():
         )
 
     @dp.message(F.text == "👥 Заявка клиента")
-    async def lead_info(m: Message):
-        await m.answer("Формат заявки:\n<code>/lead Имя | Телефон | Запрос</code>\nИли просто напишите/наговорите мне данные клиента голосом!")
+    async def lead_info(m: Message, state: FSMContext):
+        if not is_admin(m.from_user.id):
+            return
+        await state.clear()
+        await m.answer(
+            "Формат заявки:\n<code>/lead Имя | Телефон | Запрос</code>\n"
+            "Или просто напишите/наговорите мне данные клиента голосом!"
+        )
 
     @dp.message(Command("lead"))
     async def lead_add(m: Message):
+        if not is_admin(m.from_user.id):
+            return
         parts = [p.strip() for p in (m.text or "").partition(" ")[2].split("|")]
         if len(parts) == 3 and all(parts):
             add_lead(parts[0], parts[1], parts[2])
             await m.answer("✅ Заявка сохранена.", reply_markup=main_menu())
+
     async def _send_extracted_leads(target_msg: Message, raw_text: str):
         wait = await target_msg.answer("🔍 <b>ИИ сканирует переписку (ищу собственников и клиентов, отсеиваю риелторов)...</b>")
         try:
             items = await extract_leads_from_dump(raw_text)
             await wait.delete()
             if not items:
-                return await target_msg.answer("🤷‍♂️ Реальных собственников или клиентов в этом тексте не найдено (только агенты/флуд).", reply_markup=main_menu())
+                return await target_msg.answer(
+                    "🤷‍♂️ Реальных собственников или клиентов в этом тексте не найдено (только агенты/флуд).",
+                    reply_markup=main_menu()
+                )
             await target_msg.answer(f"✅ Найдено вариантов: <b>{len(items)}</b>", reply_markup=main_menu())
             for idx, it in enumerate(items[:15]):
                 key = f"d{int(datetime.now().timestamp())}_{idx}"
                 FOUND_LEADS[key] = it
-                badge = "🏠 <b>СОБСТВЕННИК (СДАМ)</b>" if it.get("role") == "owner" else "👤 <b>КЛИЕНТ (СНИМУ)</b>"
+                badge = "🏡 <b>СОБСТВЕННИК (СДАМ)</b>" if it.get("role") == "owner" else "👤 <b>КЛИЕНТ (СНИМУ)</b>"
+                summary = html.escape(str(it.get("summary", "")))
+                contact = html.escape(str(it.get("contact") or "не указан"))
+                raw_snippet = html.escape(str(it.get("raw", ""))[:400])
                 card = (
                     f"{badge}\n"
-                    f"📌 {it.get('summary', '')}\n"
-                    f"📞 Контакт: {it.get('contact') or 'не указан'}\n\n"
-                    f"<i>{str(it.get('raw', ''))[:400]}</i>"
+                    f"📌 {summary}\n"
+                    f"📞 Контакт: {contact}\n\n"
+                    f"<i>{raw_snippet}</i>"
                 )
                 await target_msg.answer(card, reply_markup=lead_action_menu(key, it.get("role", "tenant")))
-        except Exception as e:
+        except FriendlyAIError as e:
+            await wait.delete()
+            await target_msg.answer(f"⚠️ {e}", reply_markup=main_menu())
+        except Exception:
             log.exception("Dump parse error")
-            await wait.edit_text(f"❌ Ошибка разбора: {e}", reply_markup=main_menu())
+            await wait.delete()
+            await target_msg.answer("⚠️ Не удалось разобрать переписку. Попробуйте позже.", reply_markup=main_menu())
 
     @dp.message(F.text == "🔍 Лиды из чатов")
-    async def chats_cmd(m: Message):
-        if is_admin(m.from_user.id):
-            await m.answer(
-                "🔍 <b>Поиск собственников и клиентов (TG / WhatsApp / MAX)</b>\n"
-                "• Группы Telegram сканируются автоматически 24/7.\n"
-                "• Из групп WhatsApp и MAX просто скопируйте сообщения и нажмите «Разобрать чат»:",
-                reply_markup=chats_menu(),
-            )
+    async def chats_cmd(m: Message, state: FSMContext):
+        if not is_admin(m.from_user.id):
+            return
+        await state.clear()
+        await m.answer(
+            "🔍 <b>Поиск собственников и клиентов (TG / WhatsApp / MAX)</b>\n"
+            "• Группы Telegram сканируются автоматически 24/7.\n"
+            "• Из групп WhatsApp и MAX просто скопируйте сообщения и нажмите «Разобрать чат»:",
+            reply_markup=chats_menu(),
+        )
 
     @dp.callback_query(F.data == "chat_dump")
     async def chat_dump_start(c: CallbackQuery, state: FSMContext):
         await state.set_state(DumpForm.waiting)
-        await c.message.answer("📥 Вставьте сюда скопированные сообщения из группы WhatsApp, MAX или Telegram:", reply_markup=ReplyKeyboardRemove())
+        await c.message.answer(
+            "📥 Вставьте сюда скопированные сообщения из группы WhatsApp, MAX или Telegram:",
+            reply_markup=ReplyKeyboardRemove()
+        )
         await c.answer()
 
     @dp.message(DumpForm.waiting, F.text)
@@ -466,43 +560,53 @@ async def main():
     @dp.callback_query(F.data == "chat_add")
     async def chat_add_start(c: CallbackQuery, state: FSMContext):
         await state.set_state(ChatAddForm.waiting)
-        await c.message.answer("➕ Отправьте <code>@username</code> или ссылку на открытую группу Telegram (например: <code>@kazan_arenda</code>):")
+        await c.message.answer(
+            "➕ Отправьте <code>@username</code> или ссылку на открытую группу Telegram (например: <code>@kazan_arenda</code>):"
+        )
         await c.answer()
 
     @dp.message(ChatAddForm.waiting, F.text)
     async def chat_add_run(m: Message, state: FSMContext):
         await state.clear()
         ok = add_watch_chat(m.text.strip())
-        msg = f"✅ Группа <b>{m.text.strip()}</b> добавлена в мониторинг!" if ok else "ℹ️ Эта группа уже есть в списке."
+        msg = f"✅ Группа <b>{html.escape(m.text.strip())}</b> добавлена в мониторинг!" if ok else "ℹ️ Эта группа уже есть в списке."
         await m.answer(msg, reply_markup=main_menu())
 
     @dp.callback_query(F.data == "chat_list")
     async def chat_list_run(c: CallbackQuery):
         chats = list_watch_chats()
-        txt = "\n".join([f"• {ch}" for ch in chats]) if chats else "Список пуст. Добавьте группы через кнопку или ENV WATCH_CHATS."
+        txt = "\n".join([f"• {html.escape(ch)}" for ch in chats]) if chats else "Список пуст. Добавьте группы через кнопку или ENV WATCH_CHATS."
         await c.message.answer(f"📋 <b>Отслеживаемые группы Telegram:</b>\n{txt}\n\n<i>Удалить: /delchat @username</i>")
         await c.answer()
 
     @dp.message(Command("delchat"))
     async def del_chat_cmd(m: Message):
-        if not is_admin(m.from_user.id): return
+        if not is_admin(m.from_user.id):
+            return
         ref = (m.text or "").partition(" ")[2].strip()
         if remove_watch_chat(ref):
-            await m.answer(f"🗑 Группа <b>{ref}</b> удалена из слежки.")
+            await m.answer(f"🗑 Группа <b>{html.escape(ref)}</b> удалена из слежки.")
         else:
             await m.answer("Не найдена. Пример: <code>/delchat @kazan_arenda</code>")
+
     @dp.callback_query(F.data.startswith("fsave:"))
     async def found_save(c: CallbackQuery):
         it = FOUND_LEADS.get(c.data.split(":")[1])
-        if not it: return await c.answer("Карточка устарела", show_alert=True)
+        if not it:
+            return await c.answer("Карточка устарела", show_alert=True)
         role_lbl = "Собственник" if it.get("role") == "owner" else "Арендатор"
-        add_lead(f"{role_lbl}: {it.get('name', 'Из чата')}", it.get("contact") or "см. описание", it.get("summary", ""))
+        add_lead(
+            f"{role_lbl}: {it.get('name', 'Из чата')}",
+            it.get("contact") or "см. описание",
+            it.get("summary", "")
+        )
         await c.answer("✅ Сохранено в базу заявок!", show_alert=True)
 
     @dp.callback_query(F.data.startswith("fpost:"))
     async def found_to_post(c: CallbackQuery):
         it = FOUND_LEADS.get(c.data.split(":")[1])
-        if not it: return await c.answer("Карточка устарела", show_alert=True)
+        if not it:
+            return await c.answer("Карточка устарела", show_alert=True)
         await c.answer("Переписываю под стиль канала...")
         wait = await c.message.answer("⏳ Оформляю объявление собственника для канала...")
         try:
@@ -510,12 +614,16 @@ async def main():
             PENDING_POSTS[c.from_user.id] = txt
             await wait.delete()
             await c.message.answer(f"✨ <b>Готово для публикации:</b>\n\n{txt}", reply_markup=post_pub_menu(pin=False))
-        except Exception as e:
-            await wait.edit_text(f"❌ Ошибка: {e}")
+        except FriendlyAIError as e:
+            await wait.edit_text(f"⚠️ {e}")
+        except Exception:
+            log.exception("Found to post error")
+            await wait.edit_text("⚠️ Не удалось оформить объявление. Попробуйте позже.")
 
     @dp.message(F.voice | F.text)
     async def smart_assistant(m: Message):
-        if not is_admin(m.from_user.id): return
+        if not is_admin(m.from_user.id):
+            return
         wait = await m.answer("🧠 <i>Думаю...</i>")
         try:
             a_bytes = await dl_file(bot, m.voice.file_id) if m.voice else None
@@ -523,8 +631,14 @@ async def main():
             await wait.delete()
             act = res.get("action", "reply")
             if act == "add_lead":
+                name = html.escape(str(res.get("name", "Клиент")))
+                phone = html.escape(str(res.get("phone", "не указан")))
+                req = html.escape(str(res.get("request", "")))
                 add_lead(res.get("name", "Клиент"), res.get("phone", "не указан"), res.get("request", ""))
-                await m.answer(f"✅ Записал в заявки:\n👤 <b>{res.get('name')}</b> | 📞 {res.get('phone')}\n📝 {res.get('request')}", reply_markup=main_menu())
+                await m.answer(
+                    f"✅ Записал в заявки:\n👤 <b>{name}</b> | 📞 {phone}\n📝 {req}",
+                    reply_markup=main_menu()
+                )
             elif act == "make_post":
                 ptxt = res.get("post_text", "")
                 if res.get("publish_now"):
@@ -534,24 +648,39 @@ async def main():
                     await m.answer("✅ Готово, сразу опубликовал в канал!", reply_markup=main_menu())
                 else:
                     PENDING_POSTS[m.from_user.id] = ptxt
-                    await m.answer(f"👀 <b>Подготовил пост:</b>\n\n{ptxt}", reply_markup=post_pub_menu(pin=bool(res.get("pin"))))
+                    await m.answer(
+                        f"👀 <b>Подготовил пост:</b>\n\n{ptxt}",
+                        reply_markup=post_pub_menu(pin=bool(res.get("pin")))
+                    )
             elif act == "add_chat":
                 ref = res.get("chat_ref", "").strip()
                 add_watch_chat(ref)
-                await m.answer(f"✅ Добавил группу <b>{ref}</b> в мониторинг Telegram!", reply_markup=main_menu())
+                await m.answer(
+                    f"✅ Добавил группу <b>{html.escape(ref)}</b> в мониторинг Telegram!",
+                    reply_markup=main_menu()
+                )
             elif act == "analyze_chat":
                 await _send_extracted_leads(m, m.text or "")
             elif act == "get_stats":
                 s = get_stats()
-                await m.answer(f"📊 Объектов: <b>{s['total']}</b> (опубл. {s['published']}, черновиков {s['draft']}) | Заявок: <b>{s['leads']}</b> | Групп в слежке: <b>{s['chats']}</b>", reply_markup=main_menu())
+                await m.answer(
+                    f"📊 Объектов: <b>{s['total']}</b> (опубл. {s['published']}, черновиков {s['draft']}) | "
+                    f"Заявок: <b>{s['leads']}</b> | Групп в слежке: <b>{s['chats']}</b>",
+                    reply_markup=main_menu()
+                )
             else:
                 await m.answer(res.get("reply_text", "Готов помочь!"), reply_markup=main_menu())
-        except Exception as e:
+        except FriendlyAIError as e:
+            await wait.delete()
+            await m.answer(f"⚠️ {e}", reply_markup=main_menu())
+        except Exception:
             log.exception("Assistant error")
-            await wait.edit_text(f"❌ Не удалось обработать запрос: {e}", reply_markup=main_menu())
+            await wait.delete()
+            await m.answer("⚠️ Не удалось обработать запрос. Попробуйте ещё раз.", reply_markup=main_menu())
 
     asyncio.create_task(scheduler(bot))
     asyncio.create_task(start_tg_monitor(bot, ADMIN_IDS, FOUND_LEADS, lead_action_menu))
     await dp.start_polling(bot)
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
