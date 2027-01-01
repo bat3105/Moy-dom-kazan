@@ -475,7 +475,7 @@ async def main():
         s = get_stats()
         await m.answer(
             f"📊 Всего: {s['total']} | Опубл.: {s['published']} | "
-            f"Черновики: {s['draft']} | Заявки: {s['leads']} | Групп TG: {s['chats']}",
+            f"Черновики: {s['draft']} | Заявки: {s['leads']} | Групп TG: {s.get('chats', 0)}",
             reply_markup=main_menu(),
         )
 
