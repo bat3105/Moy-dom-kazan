@@ -237,3 +237,40 @@ async def understand_admin_command(
         ),
     )
     return _extract_json(raw or '{"action": "reply", "reply_text": "Не совсем понял, повторите пожалуйста."}')
+
+async def match_owner_with_clients(offer_text: str, clients: list[dict]) -> list[dict]:
+    if not clients or not offer_text.strip():
+        return []
+
+    clients_lines = [
+        f"ID {c['id']}: Имя: {c.get('name', 'Без имени')}, "
+        f"Тел: {c.get('phone', '—')}, Запрос: {c.get('request', '')}"
+        for c in clients
+    ]
+    clients_block = "\n".join(clients_lines)
+
+    prompt = (
+        "Ты помощник риелтора в Казани. Сравни найденное объявление об аренде квартиры "
+        "со списком активных заявок клиентов и выбери ТОЛЬКО тех клиентов, которым этот вариант "
+        "реально подходит по району, количеству комнат и бюджету (допускается превышение бюджета до 10-15%).\n"
+        "Если подходящих клиентов нет, верни пустой список.\n"
+        "Верни СТРОГО JSON вида:\n"
+        '{"matches": [{"id": 1, "name": "Имя", "phone": "Телефон", "reason": "Кратко почему подходит (до 10 слов)"}]}\n\n'
+        f"ОБЪЯВЛЕНИЕ:\n{offer_text[:1500]}\n\n"
+        f"ЗАЯВКИ КЛИЕНТОВ:\n{clients_block}"
+    )
+
+    try:
+        raw = await _generate(
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.1,
+                response_mime_type="application/json",
+            ),
+        )
+        data = _extract_json(raw or "{}")
+        matches = data.get("matches", [])
+        return matches if isinstance(matches, list) else []
+    except Exception:
+        log.exception("Client matching failed")
+        return []
