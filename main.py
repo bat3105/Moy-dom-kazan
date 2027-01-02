@@ -748,9 +748,9 @@ def _render_leads_view():
             await cb.message.edit_text(text, reply_markup=kb)
         else:
             await cb.answer("Заявка уже была удалена", show_alert=True)
-        asyncio.create_task(scheduler(bot))
-        asyncio.create_task(start_tg_monitor(bot, ADMIN_IDS, FOUND_LEADS, lead_action_menu))
-        await dp.start_polling(bot)
+    asyncio.create_task(scheduler(bot))
+    asyncio.create_task(start_tg_monitor(bot, ADMIN_IDS, FOUND_LEADS, lead_action_menu))
+    await dp.start_polling(bot)
 
 if __name__ == "__main__":
     asyncio.run(main())
