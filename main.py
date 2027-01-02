@@ -528,31 +528,6 @@ def _render_leads_view():
 
     return "\n\n".join(lines), InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
-@dp.message(F.text == "📋 Все заявки")
-async def show_all_leads(m: Message, state: FSMContext):
-    if not is_admin(m.from_user.id):
-        return
-    await state.clear()
-    text, kb = _render_leads_view()
-    await m.answer(text, reply_markup=kb)
-
-@dp.callback_query(F.data.startswith("del_lead:"))
-async def cb_delete_lead(cb: CallbackQuery):
-    if not is_admin(cb.from_user.id):
-        await cb.answer("Нет доступа", show_alert=True)
-        return
-    try:
-        lead_id = int(cb.data.split(":", 1)[1])
-    except ValueError:
-        await cb.answer("Некорректный ID")
-        return
-
-    if delete_lead(lead_id):
-        await cb.answer(f"Заявка #{lead_id} удалена")
-        text, kb = _render_leads_view()
-        await cb.message.edit_text(text, reply_markup=kb)
-    else:
-        await cb.answer("Заявка уже была удалена", show_alert=True)
     async def _send_extracted_leads(target_msg: Message, raw_text: str):
         wait = await target_msg.answer("🔍 <b>ИИ сканирует переписку (ищу собственников и клиентов, отсеиваю риелторов)...</b>")
         try:
@@ -748,7 +723,31 @@ async def cb_delete_lead(cb: CallbackQuery):
             log.exception("Assistant error")
             await wait.delete()
             await m.answer("⚠️ Не удалось обработать запрос. Попробуйте ещё раз.", reply_markup=main_menu())
+    @dp.message(F.text == "📋 Все заявки")
+    async def show_all_leads(m: Message, state: FSMContext):
+        if not is_admin(m.from_user.id):
+            return
+        await state.clear()
+        text, kb = _render_leads_view()
+        await m.answer(text, reply_markup=kb)
 
+    @dp.callback_query(F.data.startswith("del_lead:"))
+    async def cb_delete_lead(cb: CallbackQuery):
+        if not is_admin(cb.from_user.id):
+            await cb.answer("Нет доступа", show_alert=True)
+            return
+        try:
+            lead_id = int(cb.data.split(":", 1)[1])
+        except ValueError:
+            await cb.answer("Некорректный ID")
+            return
+
+        if delete_lead(lead_id):
+            await cb.answer(f"Заявка #{lead_id} удалена")
+            text, kb = _render_leads_view()
+            await cb.message.edit_text(text, reply_markup=kb)
+        else:
+            await cb.answer("Заявка уже была удалена", show_alert=True)
     asyncio.create_task(scheduler(bot))
     asyncio.create_task(start_tg_monitor(bot, ADMIN_IDS, FOUND_LEADS, lead_action_menu))
     await dp.start_polling(bot)
