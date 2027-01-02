@@ -576,16 +576,16 @@ async def cb_delete_lead(cb: CallbackQuery):
                 raw_snippet = html.escape(str(it.get("raw", ""))[:400])
                 match_block = ""
                 if it.get("role", "owner") == "owner" and active_clients:
-                offer_desc = f"{it.get('summary', '')}\n{it.get('raw', '')}"
-                matches = await match_owner_with_clients(offer_desc, active_clients)
-                if matches:
-                    m_lines = ["\n\n🎯 <b>ПОДХОДИТ ВАШИМ КЛИЕНТАМ:</b>"]
-                    for mc in matches:
-                        m_name = html.escape(str(mc.get("name", "Клиент")))
-                        m_phone = html.escape(str(mc.get("phone", "—")))
-                        m_reason = html.escape(str(mc.get("reason", "")))
-                        m_lines.append(f"• <b>{m_name}</b> ({m_phone}) — <i>{m_reason}</i>")
-                    match_block = "\n".join(m_lines)
+                    offer_desc = f"{it.get('summary', '')}\n{it.get('raw', '')}"
+                    matches = await match_owner_with_clients(offer_desc, active_clients)
+                    if matches:
+                        m_lines = ["\n\n🎯 <b>ПОДХОДИТ ВАШИМ КЛИЕНТАМ:</b>"]
+                        for mc in matches:
+                            m_name = html.escape(str(mc.get("name", "Клиент")))
+                            m_phone = html.escape(str(mc.get("phone", "—")))
+                            m_reason = html.escape(str(mc.get("reason", "")))
+                            m_lines.append(f"• <b>{m_name}</b> ({m_phone}) — <i>{m_reason}</i>")
+                        match_block = "\n".join(m_lines)
                 card = (
                     f"{badge}\n"
                     f"📌 {summary}\n"
