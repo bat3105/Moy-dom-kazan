@@ -52,6 +52,18 @@ def add_lead(name, phone, request):
     with connect() as con:
         con.execute("INSERT INTO leads(name,phone,request) VALUES(?,?,?)", (name, phone, request))
 
+def list_leads(limit: int = 30):
+    with connect() as con:
+        rows = con.execute(
+            "SELECT * FROM leads ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+def delete_lead(lead_id: int) -> bool:
+    with connect() as con:
+        cur = con.execute("DELETE FROM leads WHERE id = ?", (lead_id,))
+        return cur.rowcount > 0
+
 def get_stats():
     with connect() as con:
         total = con.execute("SELECT COUNT(*) FROM listings").fetchone()[0]
