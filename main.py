@@ -20,7 +20,7 @@ load_dotenv()
 from db import (
     init_db, add_listing, get_listing,
     list_listings, update_status,
-    add_lead, get_stats, due_scheduled,
+    add_lead,list_leads, delete_lead, get_stats, due_scheduled,
     mark_schedule_sent, add_schedule,
     add_watch_chat, remove_watch_chat,
     list_watch_chats,
@@ -32,6 +32,7 @@ from ai_helper import (
     generate_channel_content,
     extract_leads_from_dump,
     understand_admin_command,
+match_owner_with_clients,
 )
 from tg_monitor import start_tg_monitor
 
@@ -48,6 +49,7 @@ MENU_BUTTONS = {
     "✨ ИИ-объявление", "➕ Вручную", "📰 Контент-пост",
     "🔁 Переписать чужое", "🔍 Лиды из чатов", "📌 Пост-меню канала",
     "🏠 Объекты", "📊 Статистика", "👥 Заявка клиента",
+    "📋 Все заявки",
 }
 
 class ListingForm(StatesGroup):
@@ -79,8 +81,8 @@ def main_menu():
             [KeyboardButton(text="✨ ИИ-объявление"), KeyboardButton(text="➕ Вручную")],
             [KeyboardButton(text="📰 Контент-пост"), KeyboardButton(text="🔁 Переписать чужое")],
             [KeyboardButton(text="🔍 Лиды из чатов"), KeyboardButton(text="📌 Пост-меню канала")],
-            [KeyboardButton(text="🏠 Объекты"), KeyboardButton(text="📊 Статистика")],
-            [KeyboardButton(text="👥 Заявка клиента")],
+            [KeyboardButton(text="👥 Заявка клиента"), KeyboardButton(text="📋 Все заявки")],
+            
         ],
         resize_keyboard=True,
     )
@@ -497,7 +499,60 @@ async def main():
         if len(parts) == 3 and all(parts):
             add_lead(parts[0], parts[1], parts[2])
             await m.answer("✅ Заявка сохранена.", reply_markup=main_menu())
+def _render_leads_view():
+    leads = list_leads(limit=25)
+    if not leads:
+        return "📋 <b>Список заявок пуст.</b>\nДобавьте клиента через кнопку «👥 Заявка клиента».", None
 
+    lines = ["📋 <b>Активные заявки клиентов:</b>\n"]
+    kb_rows = []
+    for item in leads:
+        lid = item["id"]
+        name = html.escape(str(item.get("name", "Без имени")))
+        phone = html.escape(str(item.get("phone", "—")))
+        req = html.escape(str(item.get("request", "—")))
+        created = str(item.get("created_at", ""))[:10]
+
+        lines.append(
+            f"🔹 <b>#{lid} · {name}</b> ({phone})\n"
+            f"    📝 {req}\n"
+            f"    📅 <i>{created}</i>"
+        )
+        short_name = item.get("name", f"#{lid}")[:16]
+        kb_rows.append([
+            InlineKeyboardButton(
+                text=f"🗑 Удалить #{lid} ({short_name})",
+                callback_data=f"del_lead:{lid}",
+            )
+        ])
+
+    return "\n\n".join(lines), InlineKeyboardMarkup(inline_keyboard=kb_rows)
+
+@dp.message(F.text == "📋 Все заявки")
+async def show_all_leads(m: Message, state: FSMContext):
+    if not is_admin(m.from_user.id):
+        return
+    await state.clear()
+    text, kb = _render_leads_view()
+    await m.answer(text, reply_markup=kb)
+
+@dp.callback_query(F.data.startswith("del_lead:"))
+async def cb_delete_lead(cb: CallbackQuery):
+    if not is_admin(cb.from_user.id):
+        await cb.answer("Нет доступа", show_alert=True)
+        return
+    try:
+        lead_id = int(cb.data.split(":", 1)[1])
+    except ValueError:
+        await cb.answer("Некорректный ID")
+        return
+
+    if delete_lead(lead_id):
+        await cb.answer(f"Заявка #{lead_id} удалена")
+        text, kb = _render_leads_view()
+        await cb.message.edit_text(text, reply_markup=kb)
+    else:
+        await cb.answer("Заявка уже была удалена", show_alert=True)
     async def _send_extracted_leads(target_msg: Message, raw_text: str):
         wait = await target_msg.answer("🔍 <b>ИИ сканирует переписку (ищу собственников и клиентов, отсеиваю риелторов)...</b>")
         try:
@@ -509,6 +564,9 @@ async def main():
                     reply_markup=main_menu()
                 )
             await target_msg.answer(f"✅ Найдено вариантов: <b>{len(items)}</b>", reply_markup=main_menu())
+            active_clients = list_leads(limit=50)    
+        
+
             for idx, it in enumerate(items[:15]):
                 key = f"d{int(datetime.now().timestamp())}_{idx}"
                 FOUND_LEADS[key] = it
@@ -516,11 +574,24 @@ async def main():
                 summary = html.escape(str(it.get("summary", "")))
                 contact = html.escape(str(it.get("contact") or "не указан"))
                 raw_snippet = html.escape(str(it.get("raw", ""))[:400])
+                match_block = ""
+                if it.get("role", "owner") == "owner" and active_clients:
+                offer_desc = f"{it.get('summary', '')}\n{it.get('raw', '')}"
+                matches = await match_owner_with_clients(offer_desc, active_clients)
+                if matches:
+                    m_lines = ["\n\n🎯 <b>ПОДХОДИТ ВАШИМ КЛИЕНТАМ:</b>"]
+                    for mc in matches:
+                        m_name = html.escape(str(mc.get("name", "Клиент")))
+                        m_phone = html.escape(str(mc.get("phone", "—")))
+                        m_reason = html.escape(str(mc.get("reason", "")))
+                        m_lines.append(f"• <b>{m_name}</b> ({m_phone}) — <i>{m_reason}</i>")
+                    match_block = "\n".join(m_lines)
                 card = (
                     f"{badge}\n"
                     f"📌 {summary}\n"
                     f"📞 Контакт: {contact}\n\n"
                     f"<i>{raw_snippet}</i>"
+                    f"{match_block}"
                 )
                 await target_msg.answer(card, reply_markup=lead_action_menu(key, it.get("role", "tenant")))
         except FriendlyAIError as e:
